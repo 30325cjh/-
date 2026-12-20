@@ -4,7 +4,7 @@ on:
     branches: [ main ]
   workflow_dispatch:
 jobs:
-  build-app:
+  build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -15,61 +15,20 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-      - name: Check Python syntax
+      - name: Syntax check
         run: python -m py_compile pocketdisplay.py
-      - name: Build PocketDisplay EXE
+      - name: Build EXE
         run: pyinstaller --clean --onefile --windowed --name PocketDisplay pocketdisplay.py
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release | Out-Null
+          Copy-Item dist/PocketDisplay.exe release/
+          Copy-Item README.md release/
+          Compress-Archive -Path release/* -DestinationPath PocketDisplay-Windows.zip -Force
       - uses: actions/upload-artifact@v4
         with:
           name: PocketDisplay-Windows
-          path: dist/PocketDisplay.exe
-  build-idd:
-    runs-on: windows-2025-vs2026
-    steps:
-      - uses: actions/checkout@v4
-      - name: Restore Windows SDK and WDK packages
-        run: nuget restore .\driver\packages.config -PackagesDirectory .\driver\packages
-      - name: Build Microsoft IDD sample driver and device app
-        shell: pwsh
-        run: |
-          msbuild .\driver\IddSampleDriver.sln /m /p:Configuration=Release /p:Platform=x64 /p:SignMode=Off /p:RestorePackages=false /v:minimal
-      - name: Collect driver outputs
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force .\driver-dist | Out-Null
-          Get-ChildItem .\driver -Recurse -File | Where-Object {
-            $_.Extension -in '.dll','.exe','.inf','.cat','.sys'
-          } | ForEach-Object {
-            Copy-Item $_.FullName .\driver-dist -Force
-          }
-          if (-not (Get-ChildItem .\driver-dist -File)) { throw "No IDD driver outputs were produced." }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: PocketDisplay-IDD-x64
-          path: driver-dist/*
-
-  package-release:
-    needs: [build-app, build-idd]
-    if: success()
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: PocketDisplay-Windows
-          path: release
-      - uses: actions/download-artifact@v4
-        with:
-          name: PocketDisplay-IDD-x64
-          path: release
-      - name: Assemble release folder
-        shell: pwsh
-        run: |
-          Copy-Item .\README.md .\release\README.md
-          if (-not (Test-Path .\release\PocketDisplay.exe)) { throw "PocketDisplay.exe missing" }
-          if (-not (Test-Path .\release\IddSampleApp.exe)) { throw "IddSampleApp.exe missing" }
-          Compress-Archive -Path .\release\* -DestinationPath .\PocketDisplay-Complete-Windows.zip -Force
-      - uses: actions/upload-artifact@v4
-        with:
-          name: PocketDisplay-Complete-Windows
-          path: PocketDisplay-Complete-Windows.zip
+          path: |
+            dist/PocketDisplay.exe
+            PocketDisplay-Windows.zip
