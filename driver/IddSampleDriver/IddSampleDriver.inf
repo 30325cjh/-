@@ -10,7 +10,7 @@ Class = Display
 ClassVer = 2.0
 Provider=%ManufacturerName%
 CatalogFile=IddSampleDriver.cat
-DriverVer= ; TODO: set DriverVer in stampinf property pages
+DriverVer=12/20/2026,1.0.0.0
 
 [Manufacturer]
 %ManufacturerName%=Standard,NT$ARCH$.10.0...22000
@@ -39,7 +39,7 @@ AddReg = MyDevice_HardwareDeviceSettings
 
 [MyDevice_HardwareDeviceSettings]
 HKR,, "UpperFilters",  %REG_MULTI_SZ%, "IndirectKmd"
-HKR, "WUDF", "DeviceGroupId", %REG_SZ%, "IddSampleDriverGroup" ; TODO: edit driver group name, see README.md for more info
+HKR, "WUDF", "DeviceGroupId", %REG_SZ%, "PocketDisplayIddDriverGroup"
 
 [MyDevice_Install.NT.Services]
 Include=WUDFRD.inf
@@ -64,9 +64,9 @@ IddSampleDriver.dll
 ; =================== Generic ==================================
 
 [Strings]
-ManufacturerName="<Your manufacturer name>" ; TODO: Replace with your manufacturer name
+ManufacturerName="PocketDisplay"
 DiskName = "IddSampleDriver Installation Disk" ; TODO: Replace with driver disk name
-DeviceName="IddSampleDriver Device" ; TODO: Replace with correct device name
+DeviceName="PocketDisplay Virtual Display"
 
 REG_MULTI_SZ  = 0x00010000
 REG_SZ        = 0x00000000
