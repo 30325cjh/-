@@ -130,6 +130,14 @@ def stream():
                 out = io.BytesIO()
                 frame.save(out, format="JPEG", quality=72, optimize=True)
                 yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + out.getvalue() + b"\r\n"
+                # 첫 프레임을 iPhone에 전달한 뒤에만 모니터를 끈다.
+                if not getattr(frames, "_initial_frame_sent", False):
+                    frames._initial_frame_sent = True
+                    time.sleep(1.5)
+                    with mode_lock:
+                        should_power_off = not touchpad_mode
+                    if should_power_off:
+                        set_monitor_power(False)
                 time.sleep(0.10)
     return Response(frames(), mimetype="multipart/x-mixed-replace; boundary=frame")
 
@@ -228,7 +236,7 @@ def main():
     tk.Button(root, text="서버 및 앱 종료", command=close).pack(pady=7)
     refresh_monitors(combo, status_label)
     keep_awake()
-    set_monitor_power(False)
+    # 앱 시작 직후에는 화면을 끄지 않는다. iPhone이 PIN 인증 후 첫 프레임을 받은 뒤 끈다.
     threading.Thread(target=lambda: app.run(host="0.0.0.0", port=8765, threaded=True, use_reloader=False), daemon=True).start()
     root.protocol("WM_DELETE_WINDOW", close)
     root.mainloop()
