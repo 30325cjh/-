@@ -47,3 +47,29 @@ jobs:
         with:
           name: PocketDisplay-IDD-x64
           path: driver-dist/*
+
+  package-release:
+    needs: [build-app, build-idd]
+    if: success()
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: PocketDisplay-Windows
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: PocketDisplay-IDD-x64
+          path: release
+      - name: Assemble release folder
+        shell: pwsh
+        run: |
+          Copy-Item .\README.md .\release\README.md
+          if (-not (Test-Path .\release\PocketDisplay.exe)) { throw "PocketDisplay.exe missing" }
+          if (-not (Test-Path .\release\IddSampleApp.exe)) { throw "IddSampleApp.exe missing" }
+          Compress-Archive -Path .\release\* -DestinationPath .\PocketDisplay-Complete-Windows.zip -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PocketDisplay-Complete-Windows
+          path: PocketDisplay-Complete-Windows.zip
