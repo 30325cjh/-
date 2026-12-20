@@ -1,38 +1,61 @@
 #include <iostream>
 #include <vector>
-
 #include <windows.h>
 #include <swdevice.h>
 #include <conio.h>
-#include <wrl.h>
 
-VOID WINAPI
-CreationCallback(
+static const wchar_t* kStopEventName = L"Local\\PocketDisplay.IddSample.Stop";
+
+struct CreationContext
+{
+    HANDLE eventHandle;
+    HRESULT result;
+};
+
+VOID WINAPI CreationCallback(
     _In_ HSWDEVICE hSwDevice,
     _In_ HRESULT hrCreateResult,
     _In_opt_ PVOID pContext,
-    _In_opt_ PCWSTR pszDeviceInstanceId
-    )
+    _In_opt_ PCWSTR pszDeviceInstanceId)
 {
-    HANDLE hEvent = *(HANDLE*) pContext;
-
-    SetEvent(hEvent);
+    auto* context = static_cast<CreationContext*>(pContext);
+    context->result = hrCreateResult;
+    SetEvent(context->eventHandle);
     UNREFERENCED_PARAMETER(hSwDevice);
-    UNREFERENCED_PARAMETER(hrCreateResult);
     UNREFERENCED_PARAMETER(pszDeviceInstanceId);
 }
 
-int __cdecl main(int argc, wchar_t *argv[])
+int __cdecl main(int argc, wchar_t* argv[])
 {
-    UNREFERENCED_PARAMETER(argc);
-    UNREFERENCED_PARAMETER(argv);
+    bool background = false;
+    bool stopOnly = false;
+    for (int i = 1; i < argc; ++i)
+    {
+        if (_wcsicmp(argv[i], L"--background") == 0) background = true;
+        if (_wcsicmp(argv[i], L"--stop") == 0) stopOnly = true;
+    }
 
-    HANDLE hEvent = CreateEvent(nullptr, FALSE, FALSE, nullptr);
-    HSWDEVICE hSwDevice;
-    SW_DEVICE_CREATE_INFO createInfo = { 0 };
-    PCWSTR description = L"Idd Sample Driver";
+    if (stopOnly)
+    {
+        HANDLE stopEvent = OpenEventW(EVENT_MODIFY_STATE, FALSE, kStopEventName);
+        if (!stopEvent) return 0;
+        SetEvent(stopEvent);
+        CloseHandle(stopEvent);
+        return 0;
+    }
 
-    // These match the Pnp id's in the inf file so OS will load the driver when the device is created    
+    HANDLE hEvent = CreateEventW(nullptr, TRUE, FALSE, background ? kStopEventName : nullptr);
+    if (!hEvent) return 2;
+    if (background && GetLastError() == ERROR_ALREADY_EXISTS)
+    {
+        CloseHandle(hEvent);
+        return 3;
+    }
+
+    CreationContext context{ hEvent, E_PENDING };
+    HSWDEVICE hSwDevice = nullptr;
+    SW_DEVICE_CREATE_INFO createInfo = {};
+    PCWSTR description = L"PocketDisplay Virtual Monitor";
     PCWSTR instanceId = L"IddSampleDriver";
     PCWSTR hardwareIds = L"IddSampleDriver\0\0";
     PCWSTR compatibleIds = L"IddSampleDriver\0\0";
@@ -42,52 +65,46 @@ int __cdecl main(int argc, wchar_t *argv[])
     createInfo.pszInstanceId = instanceId;
     createInfo.pszzHardwareIds = hardwareIds;
     createInfo.pszDeviceDescription = description;
-
     createInfo.CapabilityFlags = SWDeviceCapabilitiesRemovable |
-                                 SWDeviceCapabilitiesSilentInstall |
-                                 SWDeviceCapabilitiesDriverRequired;
+        SWDeviceCapabilitiesSilentInstall |
+        SWDeviceCapabilitiesDriverRequired;
 
-    // Create the device
-    HRESULT hr = SwDeviceCreate(L"IddSampleDriver",
-                                L"HTREE\\ROOT\\0",
-                                &createInfo,
-                                0,
-                                nullptr,
-                                CreationCallback,
-                                &hEvent,
-                                &hSwDevice);
+    HRESULT hr = SwDeviceCreate(
+        L"IddSampleDriver",
+        L"HTREE\\ROOT\\0",
+        &createInfo,
+        0,
+        nullptr,
+        CreationCallback,
+        &context,
+        &hSwDevice);
+
     if (FAILED(hr))
     {
-        printf("SwDeviceCreate failed with 0x%lx\n", hr);
+        CloseHandle(hEvent);
         return 1;
     }
 
-    // Wait for callback to signal that the device has been created
-    printf("Waiting for device to be created....\n");
-    DWORD waitResult = WaitForSingleObject(hEvent, 10*1000);
-    if (waitResult != WAIT_OBJECT_0)
+    DWORD waitResult = WaitForSingleObject(hEvent, 10000);
+    if (waitResult != WAIT_OBJECT_0 || FAILED(context.result))
     {
-        printf("Wait for device creation failed\n");
+        if (hSwDevice) SwDeviceClose(hSwDevice);
+        CloseHandle(hEvent);
         return 1;
     }
-    printf("Device created\n\n");
-    
-    // Now wait for user to indicate the device should be stopped
-    printf("Press 'x' to exit and destory the software device\n");
-    bool bExit = false;
-    do
+
+    if (background)
     {
-        // Wait for key press
-        int key = _getch();
+        WaitForSingleObject(hEvent, INFINITE);
+    }
+    else
+    {
+        wprintf(L"PocketDisplay virtual monitor is active. Press X to stop.\n");
+        int key = 0;
+        do { key = _getch(); } while (key != 'x' && key != 'X');
+    }
 
-        if (key == 'x' || key == 'X')
-        {
-            bExit = true;
-        }
-    }while (!bExit);
-    
-    // Stop the device, this will cause the sample to be unloaded
-    SwDeviceClose(hSwDevice);
-
+    if (hSwDevice) SwDeviceClose(hSwDevice);
+    CloseHandle(hEvent);
     return 0;
 }
