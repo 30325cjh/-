@@ -228,6 +228,7 @@ def main():
     tk.Button(root, text="서버 및 앱 종료", command=close).pack(pady=7)
     refresh_monitors(combo, status_label)
     keep_awake()
+    set_monitor_power(False)
     threading.Thread(target=lambda: app.run(host="0.0.0.0", port=8765, threaded=True, use_reloader=False), daemon=True).start()
     root.protocol("WM_DELETE_WINDOW", close)
     root.mainloop()
