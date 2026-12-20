@@ -1,3 +1,4 @@
+import ctypes
 import io
 import secrets
 import socket
@@ -200,10 +201,19 @@ def input_key():
     return jsonify(ok=True)
 
 @app.route("/input/text", methods=["POST"])
+
+def send_unicode_text(value):
+    # Send UTF-16 code units so Korean and other non-ASCII text work too.
+    for code_unit in (int.from_bytes(value.encode("utf-16-le")[i:i + 2], "little")
+                      for i in range(0, len(value.encode("utf-16-le")), 2)):
+        ctypes.windll.user32.keybd_event(0, code_unit, 0x0004, 0)
+        ctypes.windll.user32.keybd_event(0, code_unit, 0x0004 | 0x0002, 0)
+
+
 def input_text():
     data = request.get_json(silent=True) or {}
     value = str(data.get("text", ""))[:500]
-    pyautogui.write(value, interval=0.01)
+    send_unicode_text(value)
     return jsonify(ok=True)
 
 def local_ip():
