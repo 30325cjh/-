@@ -4,7 +4,7 @@ on:
     branches: [ main ]
   workflow_dispatch:
 jobs:
-  build:
+  build-app:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -17,9 +17,33 @@ jobs:
           pip install -r requirements.txt
       - name: Check Python syntax
         run: python -m py_compile pocketdisplay.py
-      - name: Build EXE
+      - name: Build PocketDisplay EXE
         run: pyinstaller --clean --onefile --windowed --name PocketDisplay pocketdisplay.py
       - uses: actions/upload-artifact@v4
         with:
           name: PocketDisplay-Windows
           path: dist/PocketDisplay.exe
+  build-idd:
+    runs-on: windows-2025-vs2026
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore Windows SDK and WDK packages
+        run: nuget restore .\driver\packages.config -PackagesDirectory .\driver\packages
+      - name: Build Microsoft IDD sample driver and device app
+        shell: pwsh
+        run: |
+          msbuild .\driver\IddSampleDriver.sln /m /p:Configuration=Release /p:Platform=x64 /p:SignMode=Off /p:RestorePackages=false /v:minimal
+      - name: Collect driver outputs
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force .\driver-dist | Out-Null
+          Get-ChildItem .\driver -Recurse -File | Where-Object {
+            $_.Extension -in '.dll','.exe','.inf','.cat','.sys'
+          } | ForEach-Object {
+            Copy-Item $_.FullName .\driver-dist -Force
+          }
+          if (-not (Get-ChildItem .\driver-dist -File)) { throw "No IDD driver outputs were produced." }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PocketDisplay-IDD-x64
+          path: driver-dist/*
