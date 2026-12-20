@@ -1,10 +1,13 @@
 import io
 import secrets
 import socket
+import subprocess
+import sys
 import threading
 import time
 import tkinter as tk
-from tkinter import ttk
+from pathlib import Path
+from tkinter import messagebox, ttk
 
 from flask import Flask, Response, jsonify, request, render_template_string
 import mss
@@ -16,6 +19,62 @@ app = Flask(__name__)
 PIN = f"{secrets.randbelow(1000000):06d}"
 selected_monitor = 1
 monitor_lock = threading.Lock()
+
+
+IDD_PROCESS = None
+
+def idd_helper_path():
+    base = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+    return base / "IddSampleApp.exe"
+
+def start_virtual_display(root, status_label, combo):
+    global IDD_PROCESS
+    helper = idd_helper_path()
+    if not helper.exists():
+        messagebox.showerror("드라이버 도구 없음",
+            "IddSampleApp.exe가 없습니다. PocketDisplay-IDD-x64 빌드 파일에서 앱과 같은 폴더에 놓아 주세요.")
+        return
+    if IDD_PROCESS is not None and IDD_PROCESS.poll() is None:
+        messagebox.showinfo("PocketDisplay", "가상 디스플레이 시작 프로그램이 이미 실행 중입니다.")
+        return
+    try:
+        IDD_PROCESS = subprocess.Popen(
+            [str(helper), "--background"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        status_label.config(text="가상 디스플레이 등록 대기 중")
+        root.after(3000, lambda: refresh_monitors(combo, status_label))
+    except OSError as exc:
+        messagebox.showerror("실행 실패", str(exc))
+
+def refresh_monitors(combo, status_label):
+    global selected_monitor
+    try:
+        monitors = get_monitors()
+        labels = [f"디스플레이 {i + 1} — {m.width} × {m.height}" for i, m in enumerate(monitors)]
+        if not labels:
+            labels = ["기본 디스플레이"]
+        combo.configure(values=labels)
+        combo.current(len(labels) - 1 if len(labels) > 1 else 0)
+        selected_monitor = combo.current() + 1
+        status_label.config(text=f"디스플레이 {len(labels)}개 감지됨")
+    except Exception as exc:
+        status_label.config(text=f"디스플레이 조회 실패: {exc}")
+
+def stop_virtual_display():
+    global IDD_PROCESS
+    helper = idd_helper_path()
+    try:
+        if helper.exists():
+            subprocess.run([str(helper), "--stop"], stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        elif IDD_PROCESS is not None and IDD_PROCESS.poll() is None:
+            IDD_PROCESS.terminate()
+    except Exception:
+        if IDD_PROCESS is not None and IDD_PROCESS.poll() is None:
+            IDD_PROCESS.terminate()
+    IDD_PROCESS = None
 
 PAGE = r"""<!doctype html>
 <html lang="ko">
@@ -164,34 +223,41 @@ def main():
     global selected_monitor
     root = tk.Tk()
     root.title("PocketDisplay")
-    root.geometry("500x330")
+    root.geometry("520x390")
     root.resizable(False, False)
-    tk.Label(root, text="PocketDisplay", font=("Segoe UI", 19, "bold")).pack(pady=(18, 5))
+    tk.Label(root, text="PocketDisplay", font=("Segoe UI", 19, "bold")).pack(pady=(16, 5))
     tk.Label(root, text="아이폰과 노트북을 같은 Wi-Fi에 연결하세요.").pack()
-    tk.Label(root, text=f"http://{local_ip()}:8765/", font=("Segoe UI", 12), fg="#1769aa").pack(pady=8)
-    tk.Label(root, text=f"연결 PIN: {PIN}", font=("Segoe UI", 17, "bold")).pack(pady=5)
+    tk.Label(root, text=f"http://{local_ip()}:8765/", font=("Segoe UI", 12), fg="#1769aa").pack(pady=7)
+    tk.Label(root, text=f"연결 PIN: {PIN}", font=("Segoe UI", 17, "bold")).pack(pady=4)
 
-    try:
-        monitors = get_monitors()
-    except Exception:
-        monitors = []
-    labels = [f"디스플레이 {i + 1} — {m.width} × {m.height}" for i, m in enumerate(monitors)]
-    if not labels:
-        labels = ["기본 디스플레이"]
-    tk.Label(root, text="아이폰으로 보낼 디스플레이").pack(pady=(12, 3))
-    combo = ttk.Combobox(root, state="readonly", values=labels, width=42)
-    combo.current(0)
+    tk.Label(root, text="아이폰으로 보낼 디스플레이").pack(pady=(10, 3))
+    combo = ttk.Combobox(root, state="readonly", width=48)
     combo.pack()
+    status_label = tk.Label(root, text="디스플레이 목록 확인 중", fg="#555")
+    status_label.pack(pady=5)
+
     def changed(_=None):
         global selected_monitor
-        selected_monitor = combo.current() + 1
+        if combo.current() >= 0:
+            selected_monitor = combo.current() + 1
     combo.bind("<<ComboboxSelected>>", changed)
-    changed()
 
-    tk.Label(root, text="가상 디스플레이가 목록에 없으면 먼저 Windows에 가상 디스플레이 드라이버를 설치해야 합니다.",
-             wraplength=440, justify="center", fg="#555").pack(pady=12)
-    tk.Button(root, text="서버 종료", command=root.destroy).pack()
+    controls = tk.Frame(root)
+    controls.pack(pady=7)
+    tk.Button(controls, text="가상 디스플레이 시작",
+              command=lambda: start_virtual_display(root, status_label, combo)).pack(side="left", padx=4)
+    tk.Button(controls, text="목록 새로고침",
+              command=lambda: refresh_monitors(combo, status_label)).pack(side="left", padx=4)
+    tk.Button(controls, text="가상 디스플레이 종료",
+              command=lambda: (stop_virtual_display(), status_label.config(text="가상 디스플레이 종료 요청됨"))).pack(side="left", padx=4)
+
+    tk.Label(root, text="가상 디스플레이 드라이버는 별도 설치 및 Windows의 드라이버 서명 정책을 통과해야 합니다.",
+             wraplength=470, justify="center", fg="#777").pack(pady=8)
+    tk.Button(root, text="서버 및 앱 종료",
+              command=lambda: (stop_virtual_display(), root.destroy())).pack()
+    refresh_monitors(combo, status_label)
     threading.Thread(target=start_server, daemon=True).start()
+    root.protocol("WM_DELETE_WINDOW", lambda: (stop_virtual_display(), root.destroy()))
     root.mainloop()
 
 if __name__ == "__main__":
