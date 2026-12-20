@@ -44,12 +44,18 @@ int __cdecl main(int argc, wchar_t* argv[])
         return 0;
     }
 
-    HANDLE hEvent = CreateEventW(nullptr, TRUE, FALSE, background ? kStopEventName : nullptr);
+    HANDLE hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (!hEvent) return 2;
-    if (background && GetLastError() == ERROR_ALREADY_EXISTS)
+    HANDLE stopEvent = nullptr;
+    if (background)
     {
-        CloseHandle(hEvent);
-        return 3;
+        stopEvent = CreateEventW(nullptr, TRUE, FALSE, kStopEventName);
+        if (!stopEvent || GetLastError() == ERROR_ALREADY_EXISTS)
+        {
+            if (stopEvent) CloseHandle(stopEvent);
+            CloseHandle(hEvent);
+            return 3;
+        }
     }
 
     CreationContext context{ hEvent, E_PENDING };
@@ -81,6 +87,7 @@ int __cdecl main(int argc, wchar_t* argv[])
 
     if (FAILED(hr))
     {
+        if (stopEvent) CloseHandle(stopEvent);
         CloseHandle(hEvent);
         return 1;
     }
@@ -89,13 +96,14 @@ int __cdecl main(int argc, wchar_t* argv[])
     if (waitResult != WAIT_OBJECT_0 || FAILED(context.result))
     {
         if (hSwDevice) SwDeviceClose(hSwDevice);
+        if (stopEvent) CloseHandle(stopEvent);
         CloseHandle(hEvent);
         return 1;
     }
 
     if (background)
     {
-        WaitForSingleObject(hEvent, INFINITE);
+        WaitForSingleObject(stopEvent, INFINITE);
     }
     else
     {
@@ -105,6 +113,7 @@ int __cdecl main(int argc, wchar_t* argv[])
     }
 
     if (hSwDevice) SwDeviceClose(hSwDevice);
+    if (stopEvent) CloseHandle(stopEvent);
     CloseHandle(hEvent);
     return 0;
 }
